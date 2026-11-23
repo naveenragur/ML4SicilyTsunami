@@ -9,7 +9,7 @@
 #data/events/shuffled*
 #data/events/test*
 #data/events/train*
-data/2upload/*
+data/2zenodo_phdthesis/*
 data/events/old/*
 data/events/PostNGI/*
 data/events/Rome/*
