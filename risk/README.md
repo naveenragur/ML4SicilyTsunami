@@ -18,10 +18,7 @@ The repository is organized as follows:
 │   ├── log
 │   └── hazard_prep.ipynb
 ├── jobs
-│   ├── article_jobs
-│   ├── legacy/manual_hdf5
-│   ├── prepare_article_jobs.py
-│   └── run_article_jobs.sbatch
+│   └── log
 ├── plots
 │   ├── inputs
 │   ├── notebooks
@@ -29,12 +26,6 @@ The repository is organized as follows:
 │   ├── scripts
 │   └── styles
 ├── results
-│   ├── article_analysis
-│   ├── article_completion
-│   ├── article_corrected
-│   ├── depth_threshold_sensitivity
-│   ├── exposure_sensitivity
-│   └── scripts
 ├── temp
 └── vulnerability
 ```
@@ -42,12 +33,9 @@ The repository is organized as follows:
 - `exposure/`: Contains input exposure data, scripts for the preparatin of the exposure input to OQ.
 - `vulnerability/`: Script and outputs for vulnerability model.
 - `hazard/`: Includes scripts for hazard file preparation, needs the input files - event_id, dask files with hazard info, site info with the location of hazard.
-- `jobs/`: Contains the generated article job set and its Slurm launcher. The
-  previous manual HDF5 workflow is preserved under `jobs/legacy/` and is not
-  used for article production.
-- `results/`: Stores the corrected article analysis, audits, sensitivity outputs,
-  and analysis scripts. See `results/ANALYSIS_REVIEW_AND_CHECKLIST.md` for the
-  numbered investigation checklist and the legacy-result cleanup record.
+- `jobs/`: OpenQuake job configurations and Slurm launchers (being rebuilt; see
+  "Paper risk jobs" below).
+- `results/`: Analysis outputs (currently empty; old outputs were deleted).
 - `plots/`: Organized plotting sources, plotting-only inputs and styles, and
   generated exposure, hazard-comparison, risk-comparison, and risk-map figures.
 
@@ -58,8 +46,7 @@ height classification assigns one- and two-storey masonry buildings to `M_LR`;
 three- to five-storey masonry buildings remain `M_MR`.
 
 There is one production OpenQuake exposure input tree:
-`exposure/oq_inputs/`. Both the standard and article regeneration jobs reference
-its `exposure_model.xml`. The existing `building_exposure.csv` contains the
+`exposure/oq_inputs/`. All risk jobs reference its `exposure_model.xml`. The existing `building_exposure.csv` contains the
 corrected classification and is the frozen production input. Do not rerun the
 notebook merely to launch a calculation: the notebook samples construction type
 randomly and is intended only when deliberately regenerating the exposure.
@@ -67,133 +54,13 @@ randomly and is intended only when deliberately regenerating the exposure.
 The 3D exposure visualization script lives under `plots/scripts/`.
 
 
-## Article Risk Job Pipeline
+## Paper risk jobs
 
-The authoritative article rerun contains 26 deterministic jobs:
-
-- tasks 0-6: the numerical reference and six mean-emulator hazards aggregated
-  by `Foglio`, with the ten audited article return periods;
-- tasks 7-18: the twelve emulator sigma variants aggregated by `Foglio`, with
-  one return period because the article consumes their AAL outputs only;
-- tasks 19-25: the numerical reference and six mean-emulator hazards aggregated
-  by asset ID, with one return period.
-
-Generate the tracked INIs and manifest, or verify that they are current:
-
-```bash
-python3 jobs/prepare_article_jobs.py
-python3 jobs/prepare_article_jobs.py --check
-/home/naveen.raguramalinga/opt/src/.venv/bin/python \
-  jobs/prepare_article_jobs.py --check --openquake-parse
-```
-
-Inspect a resolved task without starting OpenQuake:
-
-```bash
-DRY_RUN=1 TASK_ID=0 bash jobs/run_article_jobs.sbatch
-DRY_RUN=1 TASK_ID=7 bash jobs/run_article_jobs.sbatch
-DRY_RUN=1 TASK_ID=19 bash jobs/run_article_jobs.sbatch
-```
-
-The launcher refuses missing inputs, invalid task IDs, overlapping article
-launchers, and non-empty output directories without a valid completion marker.
-It records the exact OpenQuake calculation ID and input hashes after a future
-successful run. It never deletes outputs or datastores.
-
-When a rerun is explicitly authorized, the complete array command is:
-
-```bash
-sbatch jobs/run_article_jobs.sbatch
-```
-
-Individual jobs or ranges can instead be selected with Slurm's `--array`
-option. Do not submit the archived `jobs/legacy/manual_hdf5` workflow as the
-article calculation.
-
-### Core 14-job benchmark and analysis
-
-The risk-fidelity study in `JCRR-EmulationRisk/plan.md` starts with the seven
-mean-depth Foglio cases and seven matching asset cases. Submit only these task
-IDs from the `risk/` directory:
-
-```bash
-sbatch --array=0-6,19-25%1 jobs/run_article_jobs.sbatch
-```
-
-The launcher resolves paths from `SLURM_SUBMIT_DIR` inside Slurm, records exact
-calculation IDs and input hashes, and retains the OQ datastores and raw exports.
-Wait for all 14 `.complete` markers in `tmp_article_corrected/` before running:
-
-```bash
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/audit_training_events.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/build_article_analysis.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/audit_pml_support.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/build_core_evidence.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/build_counterfactual_evidence.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/build_asset_convergence.py \
-  --association results/article_analysis/oq_asset_site_association_true.csv
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/build_run_costs.py <array-job-id>
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/make_paper_tables.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/build_paper_figures.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/write_core_findings.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python results/scripts/organize_article_analysis.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python \
-  ../../JCRR-EmulationRisk/scripts/sync_core_analysis.py
-```
-
-`jobs/run_core_article_analysis.sbatch`,
-`jobs/finalize_core_article_analysis.sbatch`, and
-`jobs/summarize_core_article_analysis.sbatch` provide dependent Slurm stages
-for the same workflow. Run `build_run_costs.py <array-job-id>` on the login node
-after the OQ array completes: `sacct` is unavailable from this cluster's
-compute nodes. Submit the summary stage only after that cost report exists.
-The final stages write the findings and copy six figures and two tables to the
-paper workspace.
-The twelve sigma-depth jobs (7-18) are a separate supporting analysis.
-
-### Supporting depth and exposure sensitivity
-
-Run the twelve prepared sigma-depth Foglio cases and the independent
-construction-assignment experiment from the `risk/` directory:
-
-```bash
-sbatch --array=7-18%1 jobs/run_article_jobs.sbatch
-sbatch jobs/run_exposure_taxonomy_sensitivity.sbatch
-```
-
-After all twelve sigma cases have `.complete` markers and the exposure job has
-written `results/article_analysis/sensitivity/exposure_assignment/outputs/sensitivity_summary.json`:
-
-```bash
-/home/naveen.raguramalinga/opt/src/.venv/bin/python \
-  results/scripts/build_sensitivity_evidence.py
-/home/naveen.raguramalinga/opt/src/.venv/bin/python \
-  ../../JCRR-EmulationRisk/scripts/sync_sensitivity_analysis.py \
-  --sigma-job-id <array-job-id> --exposure-job-id <exposure-job-id>
-```
-
-## Article analysis results layout
-
-`results/article_analysis/` is organized by subanalysis, then artifact role:
-`inputs/` holds shared inputs and provenance, `outputs/` holds result tables,
-`figures/` holds plots/maps, and `reports/` holds readable summaries. The main
-groups are `shared/`, `portfolio/`, `events/`, `spatial/`, `buildings/`,
-`counterfactuals/`, `sensitivity/`, `computational_cost/`, and `publication/`.
-The core summary Slurm stage runs `results/scripts/organize_article_analysis.py`
-before syncing the article assets. Run that organizer after producing additional
-legacy flat outputs.
-
-The sigma cases perturb emulator depth with fixed exposure and vulnerability.
-The construction experiment changes synthetic taxonomy assignments under the
-numerical hazard and fixed mean event rates. Neither is a calibrated interval
-for real-world loss; the counterfactual value distributions are a third,
-separate sensitivity axis. The final evidence script also tests two deterministic
-coarse-input exposure approximations within each Foglio: equal value per
-associated building, and one value-weighted medoid hazard site while retaining
-building values and taxonomies. Those scenarios preserve each Foglio's
-associated value and use the validated true-hazard site factors. The compressed
-site-factor cache supports mean-rate AAL reweighting only; it does not retain
-event losses for PML calculations.
+The October article job set, its generators and Slurm launchers, and the
+September manual HDF5 jobs were removed on 2026-11-26 (recoverable from git
+history). A new job set (one asset-level OpenQuake job per hazard case,
+event × asset losses exported) is being rebuilt; see
+`JCRR-EmulationRisk/tasks/01_oq_runs.md` (OQ-02, OQ-11).
 
 ## OpenQuake Command Cheat Sheet
 
